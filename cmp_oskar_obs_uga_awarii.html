@@ -1,0 +1,2073 @@
+<!DOCTYPE html>
+<html lang="pl" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CMP OSKAR — Obsługa Awarii</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace']
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        html { scroll-behavior: smooth; }
+        body { background-color: #020617; color: #f1f5f9; }
+        .dial {
+            width: 38px;
+            height: 38px;
+            min-width: 38px;
+            border-radius: 9999px;
+            background: radial-gradient(circle at 35% 30%, #1e293b 0%, #020617 85%);
+            border: 1.5px solid #334155;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.85);
+        }
+        .light-btn.sel-RED {
+            border-color: #ef4444 !important;
+            background-color: rgba(239, 68, 68, 0.18) !important;
+        }
+        .light-btn.sel-RED .dial {
+            border-color: #ef4444;
+            box-shadow: 0 0 10px rgba(239, 68, 68, 0.45), inset 0 2px 4px rgba(0,0,0,0.85);
+        }
+        .light-btn.sel-YELLOW {
+            border-color: #f59e0b !important;
+            background-color: rgba(245, 158, 11, 0.18) !important;
+        }
+        .light-btn.sel-YELLOW .dial {
+            border-color: #f59e0b;
+            box-shadow: 0 0 10px rgba(245, 158, 11, 0.45), inset 0 2px 4px rgba(0,0,0,0.85);
+        }
+        @keyframes pulse-sla {
+            0%, 100% { background-color: #dc2626; border-color: #fca5a5; }
+            50% { background-color: #7f1d1d; border-color: #ef4444; }
+        }
+        .sla-expired { animation: pulse-sla 1.1s infinite; }
+        input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+            filter: invert(0.85);
+            cursor: pointer;
+        }
+        details > summary { list-style: none; }
+        details > summary::-webkit-details-marker { display: none; }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-blue-600 selection:text-white">
+
+    <!-- POWIADOMIENIE -->
+    <div id="toastContainer" class="fixed bottom-4 right-4 z-50 pointer-events-none"></div>
+
+    <!-- PASEK GÓRNY -->
+    <header class="sticky top-0 z-40 bg-slate-950/95 backdrop-blur border-b border-slate-800">
+        <div class="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <!-- Lewa strona -->
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-extrabold text-xs tracking-wider">CMP OSKAR</span>
+
+                <button type="button" id="btnReceive" onclick="receiveIncidentNow()"
+                    class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs transition cursor-pointer shadow">
+                    📞 Odebrano zgłoszenie
+                </button>
+
+                <div id="receivedBadge" class="hidden items-center gap-2 px-3 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-xs">
+                    <span id="receivedText" class="font-mono font-bold"></span>
+                    <button type="button" onclick="toggleReceivedEdit()"
+                        class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-emerald-300 text-[11px] cursor-pointer">✏️</button>
+                    <input id="inReceivedAt" type="datetime-local" onchange="onManualReceivedChange()"
+                        class="hidden bg-slate-900 border border-emerald-500/50 rounded px-1.5 py-0.5 font-mono text-xs font-bold text-emerald-100 outline-none">
+                    <span class="text-slate-600">|</span>
+                    <span id="actionElapsed" class="font-mono font-extrabold text-white">0 min</span>
+                </div>
+
+                <div id="slaBox" class="flex items-center gap-2 px-3 py-1 rounded-lg border border-slate-800 bg-slate-900 text-slate-200 text-xs">
+                    <span class="font-semibold text-[11px] text-slate-400">SLA Kontakt:</span>
+                    <span id="slaClock" class="font-mono font-extrabold text-xs">15:00</span>
+                    <button type="button" onclick="resetContactSla()"
+                        class="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold cursor-pointer">
+                        ✓ Kontakt
+                    </button>
+                </div>
+            </div>
+
+            <!-- Prawa strona -->
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="openBlocksModal()"
+                    class="px-3 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 border border-rose-500/40 text-rose-300 text-xs font-bold transition cursor-pointer">
+                    🔒 Blokady (<span id="blocksCount">0</span>)
+                </button>
+
+                <button type="button" onclick="openDbModal()"
+                    class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 text-xs font-bold transition cursor-pointer">
+                    🗄️ Baza zgłoszeń (<span id="dbCount">0</span>)
+                </button>
+
+                <div class="relative">
+                    <button type="button" id="btnNewMain" onclick="askResetConfirm()"
+                        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer">
+                        Nowe
+                    </button>
+                    <div id="newConfirmBar" class="hidden items-center gap-1 bg-slate-900 border border-amber-500/50 rounded-lg px-2 py-1">
+                        <span class="text-[11px] font-bold text-amber-300 mr-1">Wyczyścić?</span>
+                        <button type="button" onclick="confirmResetNow()" class="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer">Tak</button>
+                        <button type="button" onclick="cancelResetConfirm()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold cursor-pointer">Nie</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- GŁÓWNY PANEL: 5 SEKCJI -->
+    <main class="max-w-7xl mx-auto px-3 sm:px-5 py-3 space-y-3">
+
+        <!-- 1. Bezpieczeństwo -->
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-xs font-extrabold uppercase tracking-wider text-blue-400">1. Bezpieczeństwo</h2>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="pillQuiet" onclick="toggleQuietPill()"
+                        class="px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer">
+                        Rozmowa poza zasięgiem pasażerów
+                    </button>
+                    <button type="button" id="pillSafeStop" onclick="setStopStatus('SAFE')"
+                        class="px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer">
+                        Bezpieczny postój
+                    </button>
+                    <button type="button" id="pillDangerStop" onclick="setStopStatus('DANGER')"
+                        class="px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer">
+                        Zagrożenie na pasie -&gt; 112
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                <div>
+                    <label for="inBus" class="block text-[11px] font-bold text-slate-300 mb-1">Autokar:</label>
+                    <input id="inBus" type="text" oninput="checkBlockedWarnings(); refreshOutputs(); saveDraft();"
+                        class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-extrabold uppercase text-white outline-none focus:border-blue-500">
+                    <div id="warnMainBus" class="hidden mt-1.5 px-2.5 py-1.5 rounded-lg bg-rose-950 border border-rose-500 text-rose-200 text-[11px] font-bold leading-snug"></div>
+                </div>
+                <div>
+                    <label for="inCourse" class="block text-[11px] font-bold text-slate-300 mb-1">Wyjazd / Linia:</label>
+                    <input id="inCourse" type="text" oninput="refreshOutputs(); saveDraft();"
+                        class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-white outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label for="inLocation" class="block text-[11px] font-bold text-slate-300 mb-1">Lokalizacja (GBOX):</label>
+                    <input id="inLocation" type="text" oninput="refreshOutputs(); saveDraft();"
+                        class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-white outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label for="inReporter" class="block text-[11px] font-bold text-slate-300 mb-1">Zgłaszający awarię:</label>
+                    <input id="inReporter" type="text" oninput="refreshOutputs(); saveDraft();"
+                        class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-white outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label for="inPassengers" class="block text-[11px] font-bold text-slate-300 mb-1">Pasażerowie:</label>
+                    <input id="inPassengers" type="text" oninput="refreshOutputs(); saveDraft();"
+                        class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-bold text-white outline-none focus:border-blue-500">
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. Diagnostyka -->
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-xs font-extrabold uppercase tracking-wider text-blue-400">2. Diagnostyka</h2>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="fltRed" onclick="toggleColorFilter('RED')"
+                        class="px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer">
+                        🔴 Czerwone
+                    </button>
+                    <button type="button" id="fltYellow" onclick="toggleColorFilter('YELLOW')"
+                        class="px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer">
+                        🟡 Żółte
+                    </button>
+                    <button type="button" id="pillDashPhoto" onclick="toggleDashPhoto()"
+                        class="px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer">
+                        📷 Zdjęcie deski
+                    </button>
+                </div>
+            </div>
+
+            <!-- Pasek zaznaczonych kontrolek -->
+            <div id="selectedLightsBar" class="hidden flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                <div id="selectedLightsPills" class="flex flex-wrap items-center gap-1.5"></div>
+                <button type="button" onclick="clearSelectedLights()" class="text-xs font-bold text-slate-400 hover:text-white underline cursor-pointer shrink-0">Wyczyść</button>
+            </div>
+
+            <!-- Tablica 32 kontrolek -->
+            <div id="lightsGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-1.5"></div>
+
+            <!-- Pasek rozwijany 1: Objawy techniczne -->
+            <details id="accSymptoms" class="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden group">
+                <summary class="px-3.5 py-2.5 cursor-pointer flex items-center justify-between select-none hover:bg-slate-900/80 transition">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-extrabold text-slate-200 group-open:text-blue-400">▸ Objawy techniczne</span>
+                        <span id="symptomsCountBadge" class="hidden px-2 py-0.5 rounded-full bg-blue-600/25 border border-blue-500/40 text-blue-300 text-[11px] font-bold"></span>
+                    </div>
+                    <span class="text-xs text-slate-500 font-bold">Rozwiń / Zwiń</span>
+                </summary>
+                <div class="p-3.5 border-t border-slate-800 space-y-3">
+                    <div id="symptomsGroupsContainer" class="space-y-3"></div>
+                    <div class="pt-2 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center gap-2">
+                        <label for="inCustomSymptom" class="text-xs font-bold text-slate-300 shrink-0">Inny objaw:</label>
+                        <input id="inCustomSymptom" type="text" oninput="updateSymptomsBadge(); refreshOutputs(); saveDraft();"
+                            class="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-blue-500">
+                    </div>
+                </div>
+            </details>
+
+            <!-- Pasek rozwijany 2: Reset Euro 6 -->
+            <details id="accReset" class="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden group">
+                <summary class="px-3.5 py-2.5 cursor-pointer flex items-center justify-between select-none hover:bg-slate-900/80 transition">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-extrabold text-slate-200 group-open:text-blue-400">▸ Reset Euro 6</span>
+                        <span id="resetHeaderBadge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border"></span>
+                    </div>
+                    <span class="text-xs text-slate-500 font-bold">Rozwiń / Zwiń</span>
+                </summary>
+                <div class="p-3.5 border-t border-slate-800 space-y-3">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" id="btnEuroStage1" onclick="startEuroTimer(1)"
+                            class="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-cyan-300 cursor-pointer">
+                            1. Zapłon WYŁ (<span id="dispEuro1" class="font-mono">03:00</span>)
+                        </button>
+                        <button type="button" id="btnEuroStage2" onclick="startEuroTimer(2)"
+                            class="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-amber-300 cursor-pointer">
+                            2. Hebel WYŁ (<span id="dispEuro2" class="font-mono">12:00</span>)
+                        </button>
+                        <button type="button" id="btnEuroStage3" onclick="startEuroTimer(3)"
+                            class="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 cursor-pointer">
+                            3. Zapłon WŁ bez rozruchu (<span id="dispEuro3" class="font-mono">01:00</span>)
+                        </button>
+                        <button type="button" onclick="stopAndResetEuroTimers()"
+                            class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
+                            Stop/Reset zegara
+                        </button>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" onclick="toggleResetOutcome('Reset pomógł')" data-ro="Reset pomógł"
+                            class="ro-pill px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer">
+                            Reset pomógł
+                        </button>
+                        <button type="button" onclick="toggleResetOutcome('Została żółta kontrolka')" data-ro="Została żółta kontrolka"
+                            class="ro-pill px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer">
+                            Została żółta kontrolka
+                        </button>
+                        <button type="button" onclick="toggleResetOutcome('Brak poprawy')" data-ro="Brak poprawy"
+                            class="ro-pill px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer">
+                            Brak poprawy
+                        </button>
+                    </div>
+                </div>
+            </details>
+        </section>
+
+        <!-- 3. Tachograf -->
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+                <h2 class="text-xs font-extrabold uppercase tracking-wider text-blue-400">3. Tachograf</h2>
+                <button type="button" onclick="addDriverRow()"
+                    class="px-3 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
+                    + Dodaj kierowcę
+                </button>
+            </div>
+            <div id="tachoRows" class="space-y-2"></div>
+        </section>
+
+        <!-- 4. Meldunek -->
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2.5">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider text-blue-400 mr-1">4. Meldunek</h2>
+                    <span class="text-xs font-semibold text-slate-300">Konsultacja (Warsztat / Support Telefoniczny):</span>
+                    <div class="inline-flex rounded-lg overflow-hidden border border-slate-700">
+                        <button type="button" id="btnConsultNo" onclick="setConsult(false)"
+                            class="px-3.5 py-1 text-xs font-extrabold cursor-pointer">NIE</button>
+                        <button type="button" id="btnConsultYes" onclick="setConsult(true)"
+                            class="px-3.5 py-1 text-xs font-extrabold cursor-pointer">TAK</button>
+                    </div>
+                </div>
+                <button type="button" onclick="copyShortReport()"
+                    class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer">
+                    📋 Kopiuj skrót
+                </button>
+            </div>
+
+            <div id="consultDetailsRow" class="hidden pt-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                <label for="inConsultNotes" class="text-xs font-bold text-slate-300 shrink-0">Ustalenia:</label>
+                <input id="inConsultNotes" type="text" oninput="refreshOutputs(); saveDraft();"
+                    class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white outline-none focus:border-blue-500">
+            </div>
+        </section>
+
+        <!-- 5. Decyzja -->
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-3">
+            <h2 class="text-xs font-extrabold uppercase tracking-wider text-blue-400">5. Decyzja</h2>
+
+            <!-- Pasek sugestii (widoczny tylko gdy wybrano kontrolkę, objaw lub wynik resetu) -->
+            <div id="suggestionBar" class="hidden px-3 py-2 rounded-lg border text-xs font-bold"></div>
+
+            <!-- Dwa główne przyciski decyzji -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button type="button" id="btnDecGo" onclick="selectDecision('GO')"
+                    class="p-3.5 rounded-xl border-2 text-left font-extrabold text-sm transition cursor-pointer">
+                    🟢 MACIE ZGODĘ NA DALSZĄ JAZDĘ
+                </button>
+                <button type="button" id="btnDecStop" onclick="selectDecision('STOP')"
+                    class="p-3.5 rounded-xl border-2 text-left font-extrabold text-sm transition cursor-pointer">
+                    🔴 NIE JEDZIECIE DALEJ TYM AUTOKAREM
+                </button>
+            </div>
+
+            <!-- Panel GO -->
+            <div id="panelGo" class="p-3 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-1.5">
+                <label for="inGoRemarks" class="block text-xs font-bold text-emerald-400">Uwagi:</label>
+                <textarea id="inGoRemarks" rows="2" oninput="markDecisionDirty(); refreshOutputs(); saveDraft();"
+                    class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-emerald-500"></textarea>
+            </div>
+
+            <!-- Panel STOP -->
+            <div id="panelStop" class="hidden p-3 rounded-xl bg-slate-950 border border-rose-500/30 space-y-3">
+                <div id="stopOptionsGrid" class="flex flex-wrap gap-2"></div>
+
+                <div id="subBusRow" class="hidden space-y-1.5">
+                    <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <label for="inSubBus" class="text-xs font-bold text-slate-300 shrink-0">Autokar zastępczy:</label>
+                        <input id="inSubBus" type="text" oninput="markDecisionDirty(); checkBlockedWarnings(); refreshOutputs(); saveDraft();"
+                            class="w-full sm:w-48 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-extrabold uppercase text-white outline-none focus:border-blue-500">
+                    </div>
+                    <div id="warnSubBus" class="hidden px-3 py-1.5 rounded-lg bg-rose-950 border border-rose-500 text-rose-200 text-xs font-bold"></div>
+                </div>
+
+                <div class="space-y-1">
+                    <label for="inStopDesc" class="block text-xs font-bold text-rose-300">Opis działania:</label>
+                    <textarea id="inStopDesc" rows="2" oninput="markDecisionDirty(); refreshOutputs(); saveDraft();"
+                        class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-rose-500"></textarea>
+                </div>
+            </div>
+
+            <!-- Przycisk zapisu decyzji i Rejestr decyzji -->
+            <div class="space-y-2">
+                <button type="button" onclick="saveDecisionToTimeline()"
+                    class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs transition cursor-pointer shadow">
+                    ➕ Zapisz decyzję
+                </button>
+
+                <div id="decisionTimelineWrap" class="hidden space-y-1.5 pt-1">
+                    <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Rejestr decyzji</div>
+                    <div id="decisionTimelineList" class="space-y-1.5"></div>
+                </div>
+            </div>
+
+            <!-- Kompaktowy podgląd SMS -->
+            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div id="outSms" class="font-mono text-xs font-bold text-emerald-300 break-words"></div>
+                <button type="button" onclick="copyTextFromEl('outSms')"
+                    class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 cursor-pointer">
+                    📋 Kopiuj SMS
+                </button>
+            </div>
+
+            <!-- Pasek rozwijany: Mail FlixBus TC -->
+            <details class="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden group">
+                <summary class="px-3.5 py-2.5 cursor-pointer flex items-center justify-between select-none hover:bg-slate-900/80 transition">
+                    <span class="text-xs font-extrabold text-emerald-400">▸ Mail FlixBus TC (tc@flixbus.com)</span>
+                    <span class="text-xs text-slate-500 font-bold">Rozwiń / Zwiń</span>
+                </summary>
+                <div class="p-3.5 border-t border-slate-800 space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                        <div>
+                            <label for="fxLine" class="block text-[11px] font-bold text-slate-300 mb-1">Linia:</label>
+                            <input id="fxLine" type="text" oninput="refreshFlix(); saveDraft();"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-bold text-white outline-none focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label for="fxDate" class="block text-[11px] font-bold text-slate-300 mb-1">Data:</label>
+                            <input id="fxDate" type="text" oninput="refreshFlix(); saveDraft();"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-white outline-none focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label for="fxRoute" class="block text-[11px] font-bold text-slate-300 mb-1">Trasa od-do:</label>
+                            <input id="fxRoute" type="text" oninput="refreshFlix(); saveDraft();"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label for="fxPlate" class="block text-[11px] font-bold text-slate-300 mb-1">Nr rej. zastępczy:</label>
+                            <input id="fxPlate" type="text" oninput="refreshFlix(); saveDraft();"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono font-bold uppercase text-white outline-none focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label for="fxSeats" class="block text-[11px] font-bold text-slate-300 mb-1">Liczba miejsc:</label>
+                            <input id="fxSeats" type="text" oninput="refreshFlix(); saveDraft();"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-bold text-white outline-none focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label for="fxLook" class="block text-[11px] font-bold text-slate-300 mb-1">Oznakowanie/kolor:</label>
+                            <input id="fxLook" type="text" oninput="refreshFlix(); saveDraft();"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-blue-500">
+                        </div>
+                    </div>
+
+                    <div class="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-2 text-xs">
+                        <div class="flex items-center justify-between gap-2">
+                            <span id="outFxSubj" class="font-mono font-bold text-white truncate"></span>
+                            <button type="button" onclick="copyTextFromEl('outFxSubj')"
+                                class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold shrink-0 cursor-pointer">
+                                Kopiuj temat
+                            </button>
+                        </div>
+                        <pre id="outFxBody" class="font-sans text-xs whitespace-pre-wrap text-slate-200 pt-2 border-t border-slate-800"></pre>
+                        <button type="button" onclick="copyTextFromEl('outFxBody')"
+                            class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">
+                            Kopiuj treść
+                        </button>
+                    </div>
+                </div>
+            </details>
+
+            <!-- Zamknięcie zgłoszenia -->
+            <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-rose-300">
+                    <input id="chkBlockBusOnFinish" type="checkbox" onchange="saveDraft()" class="w-4 h-4 accent-rose-500 rounded">
+                    <span>Zablokuj autokar do weryfikacji Warsztatu</span>
+                </label>
+                <button type="button" onclick="finishIncident()"
+                    class="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm shadow-lg transition cursor-pointer">
+                    ✅ Zakończ zgłoszenie
+                </button>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODAL: BAZA ZGŁOSZEŃ -->
+    <div id="dbModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
+        <div class="max-w-7xl mx-auto bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-extrabold text-white">🗄️ Baza zgłoszeń</h3>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="exportCsv()"
+                        class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer">
+                        📥 Eksport CSV
+                    </button>
+                    <button type="button" onclick="closeDbModal()"
+                        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer">
+                        ✕
+                    </button>
+                </div>
+            </div>
+
+            <div id="dbDetailBox" class="hidden m-3 p-3.5 rounded-xl bg-slate-950 border border-blue-500/40 text-xs space-y-2"></div>
+
+            <div class="overflow-x-auto max-h-[75vh]">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead class="bg-slate-950 text-slate-400 uppercase text-[10px] sticky top-0">
+                        <tr>
+                            <th class="p-2.5 border-b border-slate-800">Data odbioru</th>
+                            <th class="p-2.5 border-b border-slate-800">Czas trwania</th>
+                            <th class="p-2.5 border-b border-slate-800">Autokar</th>
+                            <th class="p-2.5 border-b border-slate-800">Wyjazd / Linia</th>
+                            <th class="p-2.5 border-b border-slate-800">Zgłaszający awarię</th>
+                            <th class="p-2.5 border-b border-slate-800">Kontrolki i objawy</th>
+                            <th class="p-2.5 border-b border-slate-800">Oś czasu decyzji</th>
+                            <th class="p-2.5 border-b border-slate-800 text-right">Akcje</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dbTableBody" class="divide-y divide-slate-800/80"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: BLOKADY WARSZTATU -->
+    <div id="blocksModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
+        <div class="max-w-xl mx-auto bg-slate-900 border border-rose-500/40 rounded-2xl shadow-2xl overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+                <h3 class="text-sm font-extrabold text-rose-400">🔒 Blokady Warsztatu</h3>
+                <button type="button" onclick="closeBlocksModal()"
+                    class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
+                    ✕
+                </button>
+            </div>
+            <div class="p-4 space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                    <div class="sm:col-span-4">
+                        <label for="inBlockBus" class="block text-[11px] font-bold text-slate-300 mb-1">Autokar:</label>
+                        <input id="inBlockBus" type="text"
+                            class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-extrabold uppercase text-white outline-none focus:border-rose-500">
+                    </div>
+                    <div class="sm:col-span-5">
+                        <label for="inBlockReason" class="block text-[11px] font-bold text-slate-300 mb-1">Powód:</label>
+                        <input id="inBlockReason" type="text"
+                            class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white outline-none focus:border-rose-500">
+                    </div>
+                    <div class="sm:col-span-3">
+                        <button type="button" onclick="addManualBlock()"
+                            class="w-full px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer">
+                            Zablokuj
+                        </button>
+                    </div>
+                </div>
+                <div id="blocksListContainer" class="space-y-1.5 pt-1"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // =====================================================================
+        // FORMATOWANIE CZASU (<60 min -> "X min", >=60 min -> "XhYYmin" / "Xh")
+        // =====================================================================
+        function formatDuration(minutes) {
+            const total = Math.max(0, Math.round(Number(minutes) || 0));
+            if (total < 60) {
+                return `${total} min`;
+            }
+            const h = Math.floor(total / 60);
+            const m = total % 60;
+            if (m === 0) return `${h}h`;
+            return `${h}h${String(m).padStart(2, '0')}min`;
+        }
+
+        function extractRecordMinutes(r) {
+            if (!r) return 1;
+            if (typeof r.durationMinutes === 'number' && !isNaN(r.durationMinutes)) {
+                return Math.max(1, Math.round(r.durationMinutes));
+            }
+            if (r.receivedAt && r.finishedAt) {
+                const diff = Math.round((new Date(r.finishedAt).getTime() - new Date(r.receivedAt).getTime()) / 60000);
+                if (!isNaN(diff) && diff > 0) return diff;
+            }
+            return 1;
+        }
+
+        // =====================================================================
+        // 32 KONTROLKI AUTOKAROWE (14 CZERWONYCH + 18 ŻÓŁTYCH)
+        // =====================================================================
+        const GEAR = "M22 6h4l1 4.2 3.3 1.4 3.6-2.3 2.8 2.8-2.3 3.6 1.4 3.3L40 20v4l-4.2 1-1.4 3.3 2.3 3.6-2.8 2.8-3.6-2.3-3.3 1.4L26 38h-4l-1-4.2-3.3-1.4-3.6 2.3-2.8-2.8 2.3-3.6-1.4-3.3L8 24v-4l4.2-1 1.4-3.3-2.3-3.6 2.8-2.8 3.6 2.3 3.3-1.4L22 6z";
+
+        const LIGHTS = [
+            // CZERWONE (1-14)
+            { id: 1, cat: 'RED', name: 'STOP', svg: `<rect x="6" y="13" width="36" height="22" rx="4" stroke="#ef4444" stroke-width="2.8" fill="none"/><text x="24" y="28" text-anchor="middle" fill="#ef4444" font-size="11" font-weight="800">STOP</text>` },
+            { id: 2, cat: 'RED', name: 'Skrzynia biegów', svg: `<path d="${GEAR}" stroke="#ef4444" stroke-width="2.5" fill="none" stroke-linejoin="round"/><line x1="24" y1="15" x2="24" y2="24" stroke="#ef4444" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="29" r="1.8" fill="#ef4444"/>` },
+            { id: 3, cat: 'RED', name: 'Silnik / EDC', svg: `<path d="M9 19h5v-4h14v4h5l4 4v9H13l-4-4v-9z" stroke="#ef4444" stroke-width="2.4" fill="none" stroke-linejoin="round"/><path d="M17 11h9M21.5 11v4M6 20v8" stroke="#ef4444" stroke-width="2.4" stroke-linecap="round"/><text x="23" y="28" text-anchor="middle" fill="#ef4444" font-size="7.5" font-weight="800">EDC</text>` },
+            { id: 4, cat: 'RED', name: 'Ciśnienie oleju', svg: `<path d="M8 24h19l7-6 4 2.5-7 9.5H12L8 24z" stroke="#ef4444" stroke-width="2.6" fill="none" stroke-linejoin="round"/><path d="M14 19h9M18.5 15v4" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round"/><path d="M39 27c2 3 2 5.5 0 5.5s-2-2.5 0-5.5z" fill="#ef4444"/>` },
+            { id: 5, cat: 'RED', name: 'Temp. płynu chłodz.', svg: `<path d="M24 9v18M24 13h4M24 18h4" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round"/><circle cx="24" cy="29" r="3.8" fill="#ef4444"/><path d="M8 35c3.5-2.5 7 2.5 10.5 0M29.5 35c3.5-2.5 7 2.5 10.5 0" stroke="#ef4444" stroke-width="2.5" fill="none" stroke-linecap="round"/>` },
+            { id: 6, cat: 'RED', name: 'Poziom płynu chłodz.', svg: `<rect x="10" y="15" width="28" height="20" rx="3" stroke="#ef4444" stroke-width="2.6" fill="none"/><path d="M19 11h10v4" stroke="#ef4444" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M13 27c3.5-2.5 7 2.5 11 0s7.5 2.5 11 0" stroke="#ef4444" stroke-width="2.5" fill="none" stroke-linecap="round"/>` },
+            { id: 7, cat: 'RED', name: 'Hamulce / EBS', svg: `<circle cx="24" cy="24" r="11" stroke="#ef4444" stroke-width="2.6" fill="none"/><path d="M9 14a16 16 0 0 0 0 20M39 14a16 16 0 0 1 0 20" stroke="#ef4444" stroke-width="2.6" fill="none" stroke-linecap="round"/><line x1="24" y1="18" x2="24" y2="25" stroke="#ef4444" stroke-width="2.8" stroke-linecap="round"/><circle cx="24" cy="29.5" r="1.7" fill="#ef4444"/>` },
+            { id: 8, cat: 'RED', name: 'Ciśnienie powietrza', svg: `<rect x="11" y="15" width="26" height="18" rx="7" stroke="#ef4444" stroke-width="2.6" fill="none"/><path d="M6 24h4M38 24h4" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round"/><text x="24" y="27.5" text-anchor="middle" fill="#ef4444" font-size="8.5" font-weight="800">&lt;6</text>` },
+            { id: 9, cat: 'RED', name: 'Ładowanie 24V', svg: `<rect x="8" y="15" width="32" height="20" rx="2.5" stroke="#ef4444" stroke-width="2.6" fill="none"/><path d="M14 11h5v4h-5zM29 11h5v4h-5z" fill="#ef4444"/><path d="M13 25h6M29 25h6M32 22v6" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round"/>` },
+            { id: 10, cat: 'RED', name: 'Pożar silnika', svg: `<path d="M24 8c4 6-2 9 2 14 2.5-2.5 5.5-1 5.5 4.5a8.5 8.5 0 1 1-17 0c0-5 4.5-10.5 9.5-18.5z" stroke="#ef4444" stroke-width="2.6" fill="none" stroke-linejoin="round"/><path d="M9 39h30" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round"/>` },
+            { id: 11, cat: 'RED', name: 'Układ kierowniczy', svg: `<circle cx="20" cy="24" r="11" stroke="#ef4444" stroke-width="2.6" fill="none"/><circle cx="20" cy="24" r="2.5" fill="#ef4444"/><path d="M9 24h22M20 24v11" stroke="#ef4444" stroke-width="2.5"/><line x1="38" y1="15" x2="38" y2="26" stroke="#ef4444" stroke-width="3" stroke-linecap="round"/><circle cx="38" cy="31.5" r="1.8" fill="#ef4444"/>` },
+            { id: 12, cat: 'RED', name: 'Zawieszenie ECAS', svg: `<rect x="8" y="17" width="32" height="12" rx="2.5" stroke="#ef4444" stroke-width="2.5" fill="none"/><circle cx="15" cy="31" r="2.5" fill="#ef4444"/><circle cx="33" cy="31" r="2.5" fill="#ef4444"/><path d="M24 7v7m-3-4 3-3 3 3M24 41v-7m-3 4 3 3 3-3" stroke="#ef4444" stroke-width="2.4" stroke-linecap="round"/>` },
+            { id: 13, cat: 'RED', name: 'Drzwi / Klapa', svg: `<rect x="8" y="15" width="32" height="15" rx="2.5" stroke="#ef4444" stroke-width="2.4" fill="none"/><circle cx="15" cy="32" r="2.3" fill="#ef4444"/><circle cx="33" cy="32" r="2.3" fill="#ef4444"/><path d="M23 15l7-5v19l-7 1V15z" stroke="#ef4444" stroke-width="2.2" fill="rgba(239,68,68,0.25)"/>` },
+            { id: 14, cat: 'RED', name: 'Opona TPMS', svg: `<path d="M14 11c-5 6-5 19 0 25h20c5-6 5-19 0-25" stroke="#ef4444" stroke-width="2.7" fill="none" stroke-linecap="round"/><path d="M16 36h16" stroke="#ef4444" stroke-width="3.2" stroke-dasharray="3 2"/><line x1="24" y1="16" x2="24" y2="25" stroke="#ef4444" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="30" r="1.8" fill="#ef4444"/>` },
+
+            // ŻÓŁTE (15-32)
+            { id: 15, cat: 'YELLOW', name: 'Skrzynia biegów', svg: `<path d="${GEAR}" stroke="#f59e0b" stroke-width="2.5" fill="none" stroke-linejoin="round"/><circle cx="24" cy="22" r="5" stroke="#f59e0b" stroke-width="2.4" fill="none"/>` },
+            { id: 16, cat: 'YELLOW', name: 'Sprzęgło', svg: `<circle cx="24" cy="24" r="10" stroke="#f59e0b" stroke-width="2.6" fill="none"/><circle cx="24" cy="24" r="3.5" stroke="#f59e0b" stroke-width="2.4" fill="none"/><path d="M10 14a15 15 0 0 0 0 20M38 14a15 15 0 0 1 0 20" stroke="#f59e0b" stroke-width="2.6" fill="none" stroke-linecap="round"/>` },
+            { id: 17, cat: 'YELLOW', name: 'Retarder', svg: `<circle cx="24" cy="24" r="10" stroke="#f59e0b" stroke-width="2.6" fill="none"/><path d="M10 15c-3 5-3 13 0 18M38 15c3 5 3 13 0 18" stroke="#f59e0b" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M18 24c2-2.5 4 2.5 6 0s4 2.5 6 0" stroke="#f59e0b" stroke-width="2.4" fill="none" stroke-linecap="round"/>` },
+            { id: 18, cat: 'YELLOW', name: 'Check Engine', svg: `<path d="M10 19h5v-4h13v4h5l4 4v9H14l-4-4v-9z" stroke="#f59e0b" stroke-width="2.6" fill="none" stroke-linejoin="round"/><path d="M18 11h8M22 11v4M7 20v8" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round"/>` },
+            { id: 19, cat: 'YELLOW', name: 'Ograniczenie mocy EDC', svg: `<path d="M9 19h5v-4h13v4h5l4 4v9H13l-4-4v-9z" stroke="#f59e0b" stroke-width="2.4" fill="none" stroke-linejoin="round"/><path d="M23 19v10m-3.5-3.5L23 29l3.5-3.5" stroke="#f59e0b" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>` },
+            { id: 20, cat: 'YELLOW', name: 'Poziom oleju', svg: `<path d="M9 21h18l6-5 3.5 2-6 8H13L9 21z" stroke="#f59e0b" stroke-width="2.5" fill="none" stroke-linejoin="round"/><path d="M14 17h8M18 13.5V17" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round"/><path d="M8 33c3.5-2.5 7 2.5 10.5 0s7 2.5 10.5 0 7-2.5 10.5 0" stroke="#f59e0b" stroke-width="2.5" fill="none" stroke-linecap="round"/>` },
+            { id: 21, cat: 'YELLOW', name: 'AdBlue / SCR', svg: `<path d="M13 13h12l6 7v16H13V13z" stroke="#f59e0b" stroke-width="2.5" fill="none" stroke-linejoin="round"/><path d="M35 22c2.5 3.5 2.5 6.5 0 6.5s-2.5-3 0-6.5z" fill="#f59e0b"/><text x="22" y="29" text-anchor="middle" fill="#f59e0b" font-size="7.5" font-weight="800">SCR</text>` },
+            { id: 22, cat: 'YELLOW', name: 'Filtr DPF', svg: `<rect x="10" y="15" width="28" height="18" rx="3" stroke="#f59e0b" stroke-width="2.6" fill="none"/><path d="M6 24h4M38 24h4" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round"/><circle cx="17" cy="21" r="1.6" fill="#f59e0b"/><circle cx="24" cy="21" r="1.6" fill="#f59e0b"/><circle cx="31" cy="21" r="1.6" fill="#f59e0b"/><circle cx="20.5" cy="27" r="1.6" fill="#f59e0b"/><circle cx="27.5" cy="27" r="1.6" fill="#f59e0b"/>` },
+            { id: 23, cat: 'YELLOW', name: 'ABS / ESP', svg: `<circle cx="24" cy="24" r="11.5" stroke="#f59e0b" stroke-width="2.6" fill="none"/><path d="M9 14a16 16 0 0 0 0 20M39 14a16 16 0 0 1 0 20" stroke="#f59e0b" stroke-width="2.6" fill="none" stroke-linecap="round"/><text x="24" y="27.5" text-anchor="middle" fill="#f59e0b" font-size="9" font-weight="800">ABS</text>` },
+            { id: 24, cat: 'YELLOW', name: 'Zużycie klocków', svg: `<circle cx="24" cy="24" r="10.5" stroke="#f59e0b" stroke-width="2.6" fill="none"/><path d="M9 13a16 16 0 0 0 0 22M39 13a16 16 0 0 1 0 22" stroke="#f59e0b" stroke-width="2.8" stroke-dasharray="4 3" fill="none" stroke-linecap="round"/>` },
+            { id: 25, cat: 'YELLOW', name: 'Hamulec przystankowy', svg: `<circle cx="24" cy="24" r="11" stroke="#f59e0b" stroke-width="2.6" fill="none"/><path d="M9 14a16 16 0 0 0 0 20M39 14a16 16 0 0 1 0 20" stroke="#f59e0b" stroke-width="2.6" fill="none" stroke-linecap="round"/><text x="24" y="28" text-anchor="middle" fill="#f59e0b" font-size="11" font-weight="800">P</text>` },
+            { id: 26, cat: 'YELLOW', name: 'Poziomowanie ECAS', svg: `<rect x="8" y="17" width="32" height="12" rx="2.5" stroke="#f59e0b" stroke-width="2.5" fill="none"/><circle cx="15" cy="31" r="2.5" fill="#f59e0b"/><circle cx="33" cy="31" r="2.5" fill="#f59e0b"/><path d="M24 8v6m-2.5-3.5L24 8l2.5 2.5M24 40v-6m-2.5 3.5L24 40l2.5-2.5" stroke="#f59e0b" stroke-width="2.3" stroke-linecap="round"/>` },
+            { id: 27, cat: 'YELLOW', name: 'Ciśnienie opon TPMS', svg: `<path d="M14 11c-5 6-5 19 0 25h20c5-6 5-19 0-25" stroke="#f59e0b" stroke-width="2.7" fill="none" stroke-linecap="round"/><path d="M16 36h16" stroke="#f59e0b" stroke-width="3.2" stroke-dasharray="3 2"/><line x1="24" y1="16" x2="24" y2="25" stroke="#f59e0b" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="30" r="1.8" fill="#f59e0b"/>` },
+            { id: 28, cat: 'YELLOW', name: 'Tachograf', svg: `<circle cx="24" cy="24" r="13" stroke="#f59e0b" stroke-width="2.6" fill="none"/><text x="24" y="29" text-anchor="middle" fill="#f59e0b" font-size="14" font-weight="800">T!</text>` },
+            { id: 29, cat: 'YELLOW', name: 'Rozruch / Świece', svg: `<path d="M8 26c0-4 3-7 6.5-7s6.5 3 6.5 7-2 6-4 6-4-2-4-6c0-4 3-7 6.5-7s6.5 3 6.5 7-2 6-4 6-4-2-4-6c0-4 3-7 6.5-7S40 22 40 26" stroke="#f59e0b" stroke-width="2.5" fill="none" stroke-linecap="round"/>` },
+            { id: 30, cat: 'YELLOW', name: 'Oświetlenie', svg: `<circle cx="24" cy="21" r="8" stroke="#f59e0b" stroke-width="2.5" fill="none"/><path d="M20 29h8v4h-8zM24 8v3M11 21h3M34 21h3M15 12l2 2M33 12l-2 2" stroke="#f59e0b" stroke-width="2.4" stroke-linecap="round"/>` },
+            { id: 31, cat: 'YELLOW', name: 'Filtr paliwa', svg: `<rect x="11" y="11" width="16" height="24" rx="2" stroke="#f59e0b" stroke-width="2.5" fill="none"/><path d="M14 15h10v6H14z" stroke="#f59e0b" stroke-width="2" fill="none"/><path d="M27 18h4l3 4v9a2.5 2.5 0 0 0 5 0V17l-3.5-3.5" stroke="#f59e0b" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M19 25c2 2.5 2 5 0 5s-2-2.5 0-5z" fill="#f59e0b"/>` },
+            { id: 32, cat: 'YELLOW', name: 'Ogrzewanie / Webasto', svg: `<path d="M12 36h24" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round"/><path d="M16 32c-2-3 2-6 0-9s2-6 0-9M24 32c-2-3 2-6 0-9s2-6 0-9M32 32c-2-3 2-6 0-9s2-6 0-9" stroke="#f59e0b" stroke-width="2.5" fill="none" stroke-linecap="round"/>` }
+        ];
+
+        // =====================================================================
+        // 35 OBJAWÓW TECHNICZNYCH W 5 GRUPACH
+        // =====================================================================
+        const SYMPTOM_GROUPS = [
+            {
+                title: 'Silnik i rozruch',
+                items: [
+                    'Rozrusznik nie kręci',
+                    'Kręci, nie odpala',
+                    'Odpala i gaśnie',
+                    'Zgasł w trasie',
+                    'Spadek mocy / tryb awaryjny',
+                    'Szarpanie / nierówna praca',
+                    'Przegrzewanie silnika',
+                    'Metaliczny stukot z silnika',
+                    'Dym z komory silnika / wydechu',
+                    'Zapach spalenizny / paliwa',
+                    'Zerwany pasek wielorowkowy',
+                    'Zamarznięte / zapowietrzone paliwo'
+                ]
+            },
+            {
+                title: 'Skrzynia biegów i napęd',
+                items: [
+                    'Nie wchodzi żaden bieg (zostaje na N)',
+                    'Brak części biegów / brak wstecznego',
+                    'Szarpanie przy zmianie biegów',
+                    'Ślizganie / spalone sprzęgło',
+                    'Zablokowany retarder',
+                    'Hałas z mostu / wału'
+                ]
+            },
+            {
+                title: 'Pneumatyka, hamulce i zawieszenie',
+                items: [
+                    'Brak powietrza (<6 bar)',
+                    'Głośna ucieczka powietrza',
+                    'Zablokowane / grzejące się koło',
+                    'Zablokowany hamulec przystankowy / ręczny',
+                    'Opadnięte zawieszenie (siadł na poduszkach)'
+                ]
+            },
+            {
+                title: 'Koła, kierownica i wycieki',
+                items: [
+                    'Przebita / wystrzelona opona',
+                    'Brak wspomagania kierownicy',
+                    'Wyciek oleju',
+                    'Wyciek płynu chłodzącego',
+                    'Wyciek paliwa'
+                ]
+            },
+            {
+                title: 'Elektryka, drzwi i kabina',
+                items: [
+                    'Zanik prądu 24V',
+                    'Awaria drzwi pneumatycznych',
+                    'Niezaryglowana klapa bagażnika',
+                    'Pęknięta szyba / urwane lusterko',
+                    'Niesprawne wycieraczki / światła',
+                    'Brak ogrzewania / klimatyzacji',
+                    'Awaria WC'
+                ]
+            }
+        ];
+
+        const CRITICAL_SYMPTOMS = new Set([
+            'Rozrusznik nie kręci',
+            'Kręci, nie odpala',
+            'Odpala i gaśnie',
+            'Zgasł w trasie',
+            'Przegrzewanie silnika',
+            'Metaliczny stukot z silnika',
+            'Dym z komory silnika / wydechu',
+            'Zapach spalenizny / paliwa',
+            'Zerwany pasek wielorowkowy',
+            'Zamarznięte / zapowietrzone paliwo',
+            'Nie wchodzi żaden bieg (zostaje na N)',
+            'Ślizganie / spalone sprzęgło',
+            'Zablokowany retarder',
+            'Brak powietrza (<6 bar)',
+            'Głośna ucieczka powietrza',
+            'Zablokowane / grzejące się koło',
+            'Zablokowany hamulec przystankowy / ręczny',
+            'Opadnięte zawieszenie (siadł na poduszkach)',
+            'Przebita / wystrzelona opona',
+            'Brak wspomagania kierownicy',
+            'Wyciek oleju',
+            'Wyciek płynu chłodzącego',
+            'Wyciek paliwa',
+            'Zanik prądu 24V',
+            'Awaria drzwi pneumatycznych',
+            'Niezaryglowana klapa bagażnika',
+            'Pęknięta szyba / urwane lusterko'
+        ]);
+
+        const STOP_SUB_OPTIONS = [
+            'Poszukiwanie serwisu',
+            'Poszukiwanie autokaru',
+            'Opracowywanie rozwiązania',
+            'Wezwano serwis',
+            'Wysłano autokar zastępczy',
+            'Wynajęto autokar'
+        ];
+
+        const DECISION_LABELS = {
+            GO: 'MACIE ZGODĘ NA DALSZĄ JAZDĘ',
+            STOP: 'NIE JEDZIECIE DALEJ TYM AUTOKAREM'
+        };
+
+        // =====================================================================
+        // STAN APLIKACJI I KLUCZE LOCALSTORAGE
+        // =====================================================================
+        const LS_INCIDENTS = 'cmp_oskar_prod_incidents_v1';
+        const LS_BLOCKS = 'cmp_oskar_prod_blocks_v1';
+        const LS_DRAFT = 'cmp_oskar_prod_draft_v1';
+
+        const state = {
+            openedAtIso: toLocalIsoSec(new Date()),
+            receivedAtIso: null,
+            receivedTs: null,
+            actionTimerId: null,
+            slaSec: 900,
+            slaActive: false,
+            slaTimerId: null,
+
+            quiet: false,
+            stopStatus: 'NONE', // 'NONE' | 'SAFE' | 'DANGER'
+            colorFilter: 'ALL', // 'ALL' | 'RED' | 'YELLOW'
+            dashPhoto: false,
+
+            lights: new Set(),
+            symptoms: new Set(),
+
+            euroTimers: {
+                1: { label: 'Zapłon WYŁ', def: 180, sec: 180 },
+                2: { label: 'Hebel WYŁ', def: 720, sec: 720 },
+                3: { label: 'Zapłon WŁ', def: 60, sec: 60 }
+            },
+            activeEuroStage: null,
+            euroIntervalId: null,
+            resetOutcome: '',
+
+            drivers: [{ name: '', start: '', end: '' }],
+            consult: false,
+
+            decision: 'GO',
+            stopOptions: new Set(),
+            decisionLog: [],
+            decisionDirty: false,
+
+            incidents: [],
+            blocks: [],
+            toastTimer: null
+        };
+
+        // =====================================================================
+        // FUNKCJE DATY I POMOCNICZE
+        // =====================================================================
+        function toLocalIsoMin(d) {
+            const p = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+        }
+
+        function toLocalIsoSec(d) {
+            const p = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+        }
+
+        function fmtDateShort(iso) {
+            if (!iso) return '-';
+            const [d, t] = iso.split('T');
+            if (!d || !t) return iso;
+            const [y, m, day] = d.split('-');
+            return `${day}.${m}.${y}, ${t.slice(0, 5)}`;
+        }
+
+        function fmtDateFull(iso) {
+            if (!iso) return '-';
+            const [d, t] = iso.split('T');
+            if (!d || !t) return iso;
+            const [y, m, day] = d.split('-');
+            const secPart = t.length >= 8 ? t.slice(0, 8) : (t.slice(0, 5) + ':00');
+            return `${day}.${m}.${y}, ${secPart}`;
+        }
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function showToast(msg) {
+            const box = document.getElementById('toastContainer');
+            if (state.toastTimer) clearTimeout(state.toastTimer);
+            box.innerHTML = `<div class="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold shadow-xl border border-blue-400/40">${escapeHtml(msg)}</div>`;
+            state.toastTimer = setTimeout(() => { box.innerHTML = ''; }, 2200);
+        }
+
+        function copyRawText(txt) {
+            const ta = document.createElement('textarea');
+            ta.value = txt;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast('Skopiowano do schowka.');
+            } catch (e) {}
+            document.body.removeChild(ta);
+        }
+
+        function copyTextFromEl(id) {
+            const txt = document.getElementById(id)?.textContent || '';
+            copyRawText(txt);
+        }
+
+        // =====================================================================
+        // STORAGE (INCIDENTS, BLOCKS, DRAFT)
+        // =====================================================================
+        function loadStorage() {
+            try {
+                const rawInc = localStorage.getItem(LS_INCIDENTS);
+                state.incidents = rawInc ? JSON.parse(rawInc) : [];
+            } catch (e) {
+                state.incidents = [];
+            }
+
+            try {
+                const rawBlk = localStorage.getItem(LS_BLOCKS);
+                state.blocks = rawBlk ? JSON.parse(rawBlk) : [];
+            } catch (e) {
+                state.blocks = [];
+            }
+            updateHeaderCounts();
+        }
+
+        function saveIncidentsStorage() {
+            try { localStorage.setItem(LS_INCIDENTS, JSON.stringify(state.incidents)); } catch (e) {}
+            updateHeaderCounts();
+        }
+
+        function saveBlocksStorage() {
+            try { localStorage.setItem(LS_BLOCKS, JSON.stringify(state.blocks)); } catch (e) {}
+            updateHeaderCounts();
+            checkBlockedWarnings();
+        }
+
+        function updateHeaderCounts() {
+            document.getElementById('blocksCount').textContent = state.blocks.length;
+            document.getElementById('dbCount').textContent = state.incidents.length;
+        }
+
+        function saveDraft() {
+            try {
+                const draft = {
+                    receivedAtIso: state.receivedAtIso,
+                    quiet: state.quiet,
+                    stopStatus: state.stopStatus,
+                    bus: document.getElementById('inBus').value,
+                    course: document.getElementById('inCourse').value,
+                    location: document.getElementById('inLocation').value,
+                    reporter: document.getElementById('inReporter').value,
+                    passengers: document.getElementById('inPassengers').value,
+                    dashPhoto: state.dashPhoto,
+                    lights: Array.from(state.lights),
+                    symptoms: Array.from(state.symptoms),
+                    customSymptom: document.getElementById('inCustomSymptom').value,
+                    resetOutcome: state.resetOutcome,
+                    drivers: state.drivers,
+                    consult: state.consult,
+                    consultNotes: document.getElementById('inConsultNotes').value,
+                    decision: state.decision,
+                    goRemarks: document.getElementById('inGoRemarks').value,
+                    stopOptions: Array.from(state.stopOptions),
+                    subBus: document.getElementById('inSubBus').value,
+                    stopDesc: document.getElementById('inStopDesc').value,
+                    decisionLog: state.decisionLog,
+                    decisionDirty: state.decisionDirty,
+                    fxLine: document.getElementById('fxLine').value,
+                    fxDate: document.getElementById('fxDate').value,
+                    fxRoute: document.getElementById('fxRoute').value,
+                    fxPlate: document.getElementById('fxPlate').value,
+                    fxSeats: document.getElementById('fxSeats').value,
+                    fxLook: document.getElementById('fxLook').value,
+                    blockOnFinish: document.getElementById('chkBlockBusOnFinish').checked
+                };
+                localStorage.setItem(LS_DRAFT, JSON.stringify(draft));
+            } catch (e) {}
+        }
+
+        function restoreDraft() {
+            try {
+                const raw = localStorage.getItem(LS_DRAFT);
+                if (!raw) return;
+                const d = JSON.parse(raw);
+                if (!d) return;
+
+                if (d.receivedAtIso) {
+                    applyReceivedState(d.receivedAtIso, new Date(d.receivedAtIso).getTime());
+                    startSlaTimer(900);
+                }
+
+                state.quiet = !!d.quiet;
+                state.stopStatus = d.stopStatus || 'NONE';
+
+                document.getElementById('inBus').value = d.bus || '';
+                document.getElementById('inCourse').value = d.course || '';
+                document.getElementById('inLocation').value = d.location || '';
+                document.getElementById('inReporter').value = d.reporter || '';
+                document.getElementById('inPassengers').value = d.passengers || '';
+
+                state.dashPhoto = !!d.dashPhoto;
+                state.lights = new Set(Array.isArray(d.lights) ? d.lights : []);
+                state.symptoms = new Set(Array.isArray(d.symptoms) ? d.symptoms : []);
+                document.getElementById('inCustomSymptom').value = d.customSymptom || '';
+                state.resetOutcome = d.resetOutcome || '';
+
+                state.drivers = Array.isArray(d.drivers) && d.drivers.length
+                    ? d.drivers
+                    : [{ name: '', start: '', end: '' }];
+
+                state.consult = !!d.consult;
+                document.getElementById('inConsultNotes').value = d.consultNotes || '';
+
+                state.decision = d.decision === 'STOP' ? 'STOP' : 'GO';
+                document.getElementById('inGoRemarks').value = d.goRemarks || '';
+                state.stopOptions = new Set(Array.isArray(d.stopOptions) ? d.stopOptions : []);
+                document.getElementById('inSubBus').value = d.subBus || '';
+                document.getElementById('inStopDesc').value = d.stopDesc || '';
+                state.decisionLog = Array.isArray(d.decisionLog) ? d.decisionLog : [];
+                state.decisionDirty = !!d.decisionDirty;
+
+                document.getElementById('fxLine').value = d.fxLine || '';
+                document.getElementById('fxDate').value = d.fxDate || '';
+                document.getElementById('fxRoute').value = d.fxRoute || '';
+                document.getElementById('fxPlate').value = d.fxPlate || '';
+                document.getElementById('fxSeats').value = d.fxSeats || '';
+                document.getElementById('fxLook').value = d.fxLook || '';
+                document.getElementById('chkBlockBusOnFinish').checked = !!d.blockOnFinish;
+            } catch (e) {}
+        }
+
+        // =====================================================================
+        // PASEK GÓRNY: ODEBRANO ZGŁOSZENIE, CZAS AKCJI, SLA 15:00, NOWE
+        // =====================================================================
+        function receiveIncidentNow() {
+            const now = new Date();
+            applyReceivedState(toLocalIsoSec(now), now.getTime());
+            startSlaTimer(900);
+            saveDraft();
+            showToast('Odebrano zgłoszenie.');
+        }
+
+        function applyReceivedState(isoStr, tsMs) {
+            state.receivedAtIso = isoStr;
+            state.receivedTs = tsMs || new Date(isoStr).getTime();
+
+            document.getElementById('inReceivedAt').value = isoStr.slice(0, 16);
+            document.getElementById('receivedText').textContent = fmtDateShort(isoStr);
+            document.getElementById('btnReceive').classList.add('hidden');
+
+            const badge = document.getElementById('receivedBadge');
+            badge.classList.remove('hidden');
+            badge.classList.add('flex');
+
+            if (state.actionTimerId) clearInterval(state.actionTimerId);
+            updateActionElapsed();
+            state.actionTimerId = setInterval(updateActionElapsed, 1000);
+        }
+
+        function updateActionElapsed() {
+            if (!state.receivedTs) return;
+            const diffMin = Math.max(0, Math.floor((Date.now() - state.receivedTs) / 60000));
+            document.getElementById('actionElapsed').textContent = formatDuration(diffMin);
+        }
+
+        function toggleReceivedEdit() {
+            const inp = document.getElementById('inReceivedAt');
+            inp.classList.toggle('hidden');
+            if (!inp.classList.contains('hidden')) inp.focus();
+        }
+
+        function onManualReceivedChange() {
+            let val = document.getElementById('inReceivedAt').value;
+            if (!val) return;
+            if (val.length === 16) val += ':00';
+            applyReceivedState(val, new Date(val).getTime());
+            document.getElementById('inReceivedAt').classList.add('hidden');
+            saveDraft();
+        }
+
+        function startSlaTimer(seconds) {
+            state.slaSec = seconds;
+            state.slaActive = true;
+            if (state.slaTimerId) clearInterval(state.slaTimerId);
+            renderSlaClock();
+            state.slaTimerId = setInterval(() => {
+                if (!state.slaActive) return;
+                state.slaSec--;
+                renderSlaClock();
+            }, 1000);
+        }
+
+        function resetContactSla() {
+            startSlaTimer(900);
+            showToast('SLA Kontakt: 15:00');
+        }
+
+        function renderSlaClock() {
+            const s = state.slaSec;
+            const abs = Math.abs(s);
+            const mm = String(Math.floor(abs / 60)).padStart(2, '0');
+            const ss = String(abs % 60).padStart(2, '0');
+            document.getElementById('slaClock').textContent = (s < 0 ? '-' : '') + `${mm}:${ss}`;
+
+            const box = document.getElementById('slaBox');
+            if (!state.slaActive) {
+                box.className = 'flex items-center gap-2 px-3 py-1 rounded-lg border border-slate-800 bg-slate-900 text-slate-200 text-xs';
+            } else if (s <= 0) {
+                box.className = 'flex items-center gap-2 px-3 py-1 rounded-lg border text-white text-xs sla-expired';
+            } else if (s <= 180) {
+                box.className = 'flex items-center gap-2 px-3 py-1 rounded-lg border border-amber-500 bg-amber-950/80 text-amber-200 text-xs';
+            } else {
+                box.className = 'flex items-center gap-2 px-3 py-1 rounded-lg border border-emerald-500/40 bg-emerald-950/50 text-emerald-300 text-xs';
+            }
+        }
+
+        function askResetConfirm() {
+            document.getElementById('btnNewMain').classList.add('hidden');
+            const bar = document.getElementById('newConfirmBar');
+            bar.classList.remove('hidden');
+            bar.classList.add('flex');
+        }
+
+        function cancelResetConfirm() {
+            const bar = document.getElementById('newConfirmBar');
+            bar.classList.add('hidden');
+            bar.classList.remove('flex');
+            document.getElementById('btnNewMain').classList.remove('hidden');
+        }
+
+        function confirmResetNow() {
+            cancelResetConfirm();
+            clearAllForm(true);
+        }
+
+        // =====================================================================
+        // SEKCJA 1: BEZPIECZEŃSTWO
+        // =====================================================================
+        function toggleQuietPill() {
+            state.quiet = !state.quiet;
+            renderSafetyPills();
+            saveDraft();
+        }
+
+        function setStopStatus(mode) {
+            state.stopStatus = state.stopStatus === mode ? 'NONE' : mode;
+            renderSafetyPills();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function renderSafetyPills() {
+            const qBtn = document.getElementById('pillQuiet');
+            qBtn.className = state.quiet
+                ? 'px-3 py-1.5 rounded-full border border-emerald-500 bg-emerald-600/25 text-emerald-200 text-xs font-bold transition cursor-pointer'
+                : 'px-3 py-1.5 rounded-full border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 text-xs font-bold transition cursor-pointer';
+
+            const safeBtn = document.getElementById('pillSafeStop');
+            safeBtn.className = state.stopStatus === 'SAFE'
+                ? 'px-3 py-1.5 rounded-full border border-emerald-500 bg-emerald-600/25 text-emerald-200 text-xs font-bold transition cursor-pointer'
+                : 'px-3 py-1.5 rounded-full border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 text-xs font-bold transition cursor-pointer';
+
+            const dangerBtn = document.getElementById('pillDangerStop');
+            dangerBtn.className = state.stopStatus === 'DANGER'
+                ? 'px-3 py-1.5 rounded-full border border-rose-400 bg-rose-600 text-white text-xs font-extrabold transition cursor-pointer shadow'
+                : 'px-3 py-1.5 rounded-full border border-rose-500/40 bg-rose-950/40 text-rose-300 hover:bg-rose-900/50 text-xs font-bold transition cursor-pointer';
+        }
+
+        // =====================================================================
+        // SEKCJA 2: DIAGNOSTYKA (2 FILTRY, 32 KONTROLKI, OBJAWY, RESET EURO 6)
+        // =====================================================================
+        function toggleColorFilter(cat) {
+            state.colorFilter = state.colorFilter === cat ? 'ALL' : cat;
+            renderDiagnosticHeaderPills();
+            renderLightsGrid();
+        }
+
+        function toggleDashPhoto() {
+            state.dashPhoto = !state.dashPhoto;
+            renderDiagnosticHeaderPills();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function renderDiagnosticHeaderPills() {
+            document.getElementById('fltRed').className = state.colorFilter === 'RED'
+                ? 'px-3 py-1.5 rounded-full border border-rose-400 bg-rose-600 text-white text-xs font-extrabold transition cursor-pointer'
+                : 'px-3 py-1.5 rounded-full border border-slate-700 bg-slate-950 text-rose-300 hover:border-rose-500/50 text-xs font-bold transition cursor-pointer';
+
+            document.getElementById('fltYellow').className = state.colorFilter === 'YELLOW'
+                ? 'px-3 py-1.5 rounded-full border border-amber-400 bg-amber-500 text-slate-950 text-xs font-extrabold transition cursor-pointer'
+                : 'px-3 py-1.5 rounded-full border border-slate-700 bg-slate-950 text-amber-300 hover:border-amber-500/50 text-xs font-bold transition cursor-pointer';
+
+            document.getElementById('pillDashPhoto').className = state.dashPhoto
+                ? 'px-3 py-1.5 rounded-full border border-blue-400 bg-blue-600/30 text-blue-200 text-xs font-bold transition cursor-pointer'
+                : 'px-3 py-1.5 rounded-full border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 text-xs font-bold transition cursor-pointer';
+        }
+
+        function renderLightsGrid() {
+            const visible = LIGHTS.filter(l => state.colorFilter === 'ALL' || l.cat === state.colorFilter);
+            document.getElementById('lightsGrid').innerHTML = visible.map(l => {
+                const isSel = state.lights.has(l.id);
+                const cls = isSel
+                    ? `sel-${l.cat}`
+                    : 'border-slate-800 bg-slate-950/85 hover:border-slate-600';
+                return `
+                    <button type="button" onclick="toggleLight(${l.id})"
+                        class="light-btn p-2 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer ${cls}">
+                        <div class="dial">
+                            <svg width="28" height="28" viewBox="0 0 48 48" aria-hidden="true">${l.svg}</svg>
+                        </div>
+                        <span class="text-xs font-bold text-slate-100 leading-tight">${l.name}</span>
+                    </button>
+                `;
+            }).join('');
+
+            renderSelectedLightsBar();
+        }
+
+        function toggleLight(id) {
+            if (state.lights.has(id)) state.lights.delete(id);
+            else state.lights.add(id);
+            renderLightsGrid();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function clearSelectedLights() {
+            state.lights.clear();
+            renderLightsGrid();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function renderSelectedLightsBar() {
+            const bar = document.getElementById('selectedLightsBar');
+            const wrap = document.getElementById('selectedLightsPills');
+            const selected = LIGHTS.filter(l => state.lights.has(l.id));
+            if (!selected.length) {
+                bar.classList.add('hidden');
+                bar.classList.remove('flex');
+                wrap.innerHTML = '';
+                return;
+            }
+            bar.classList.remove('hidden');
+            bar.classList.add('flex');
+            wrap.innerHTML = selected.map(l => {
+                const badgeCls = l.cat === 'RED'
+                    ? 'border-rose-500/50 bg-rose-950/80 text-rose-200'
+                    : 'border-amber-500/50 bg-amber-950/80 text-amber-200';
+                const dot = l.cat === 'RED' ? '🔴' : '🟡';
+                return `
+                    <button type="button" onclick="toggleLight(${l.id})"
+                        class="px-2.5 py-0.5 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer ${badgeCls}">
+                        <span>${dot} ${l.name}</span>
+                        <span class="opacity-75">×</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function renderSymptomsAccordion() {
+            const container = document.getElementById('symptomsGroupsContainer');
+            container.innerHTML = SYMPTOM_GROUPS.map(grp => {
+                const pills = grp.items.map(item => {
+                    const active = state.symptoms.has(item);
+                    const cls = active
+                        ? 'border-blue-500 bg-blue-600/25 text-white'
+                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700';
+                    const safeAttr = item.replace(/'/g, "\\'");
+                    return `
+                        <button type="button" onclick="toggleSymptom('${safeAttr}')"
+                            class="px-3 py-1.5 rounded-lg border text-xs font-semibold text-left transition cursor-pointer ${cls}">
+                            ${escapeHtml(item)}
+                        </button>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="space-y-1.5">
+                        <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">${grp.title}</div>
+                        <div class="flex flex-wrap gap-1.5">${pills}</div>
+                    </div>
+                `;
+            }).join('');
+            updateSymptomsBadge();
+        }
+
+        function toggleSymptom(name) {
+            if (state.symptoms.has(name)) state.symptoms.delete(name);
+            else state.symptoms.add(name);
+            renderSymptomsAccordion();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function updateSymptomsBadge() {
+            const badge = document.getElementById('symptomsCountBadge');
+            const custom = document.getElementById('inCustomSymptom').value.trim();
+            const count = state.symptoms.size + (custom ? 1 : 0);
+            if (count > 0) {
+                badge.textContent = `Wybrano: ${count}`;
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+        }
+
+        // Reset Euro 6
+        function fmtMmSs(sec) {
+            const m = String(Math.floor(sec / 60)).padStart(2, '0');
+            const s = String(sec % 60).padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function startEuroTimer(stage) {
+            if (state.euroIntervalId) clearInterval(state.euroIntervalId);
+            // Zresetuj pozostałe stopery do wartości początkowych, jeśli uruchamiamy nowy etap
+            if (state.activeEuroStage !== stage) {
+                state.euroTimers[stage].sec = state.euroTimers[stage].def;
+            }
+            state.activeEuroStage = stage;
+            renderEuroTimersUi();
+
+            state.euroIntervalId = setInterval(() => {
+                const t = state.euroTimers[stage];
+                if (t.sec > 0) {
+                    t.sec--;
+                    renderEuroTimersUi();
+                } else {
+                    clearInterval(state.euroIntervalId);
+                    state.euroIntervalId = null;
+                    state.activeEuroStage = null;
+                    renderEuroTimersUi();
+                    showToast(`Zakończono etap ${stage} Resetu Euro 6.`);
+                }
+            }, 1000);
+        }
+
+        function stopAndResetEuroTimers() {
+            if (state.euroIntervalId) clearInterval(state.euroIntervalId);
+            state.euroIntervalId = null;
+            state.activeEuroStage = null;
+            [1, 2, 3].forEach(k => {
+                state.euroTimers[k].sec = state.euroTimers[k].def;
+            });
+            renderEuroTimersUi();
+        }
+
+        function toggleResetOutcome(val) {
+            state.resetOutcome = state.resetOutcome === val ? '' : val;
+            renderEuroTimersUi();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function renderEuroTimersUi() {
+            [1, 2, 3].forEach(k => {
+                document.getElementById('dispEuro' + k).textContent = fmtMmSs(state.euroTimers[k].sec);
+                const btn = document.getElementById('btnEuroStage' + k);
+                const isRunning = state.activeEuroStage === k;
+                if (isRunning) {
+                    btn.classList.add('ring-2', 'ring-blue-500');
+                } else {
+                    btn.classList.remove('ring-2', 'ring-blue-500');
+                }
+            });
+
+            document.querySelectorAll('.ro-pill').forEach(b => {
+                const val = b.dataset.ro;
+                const active = state.resetOutcome === val;
+                if (active) {
+                    const col = val === 'Reset pomógł'
+                        ? 'border-emerald-500 bg-emerald-600/30 text-emerald-200'
+                        : (val === 'Została żółta kontrolka'
+                            ? 'border-amber-500 bg-amber-600/30 text-amber-200'
+                            : 'border-rose-500 bg-rose-600/30 text-rose-200');
+                    b.className = `ro-pill px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer ${col}`;
+                } else {
+                    b.className = 'ro-pill px-3 py-1.5 rounded-full border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 text-xs font-bold cursor-pointer';
+                }
+            });
+
+            const badge = document.getElementById('resetHeaderBadge');
+            if (state.activeEuroStage) {
+                const st = state.euroTimers[state.activeEuroStage];
+                badge.textContent = `${st.label}: ${fmtMmSs(st.sec)}`;
+                badge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold border border-cyan-500/50 bg-cyan-950/80 text-cyan-200';
+            } else if (state.resetOutcome) {
+                const cls = state.resetOutcome === 'Reset pomógł'
+                    ? 'border-emerald-500/50 bg-emerald-950/80 text-emerald-200'
+                    : (state.resetOutcome === 'Została żółta kontrolka'
+                        ? 'border-amber-500/50 bg-amber-950/80 text-amber-200'
+                        : 'border-rose-500/50 bg-rose-950/80 text-rose-200');
+                badge.textContent = state.resetOutcome;
+                badge.className = `px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${cls}`;
+            } else {
+                badge.className = 'hidden';
+            }
+        }
+
+        // =====================================================================
+        // SEKCJA 3: TACHOGRAF (1 WIERSZ DOMYŚLNIE, +15h / +21h)
+        // =====================================================================
+        function renderTachoRows() {
+            const wrap = document.getElementById('tachoRows');
+            wrap.innerHTML = state.drivers.map((d, idx) => `
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-slate-800 items-end">
+                    <div class="md:col-span-4">
+                        <label class="block text-[11px] font-bold text-slate-300 mb-1">Kierowca:</label>
+                        <input type="text" value="${escapeHtml(d.name)}"
+                            oninput="onDriverChange(${idx}, 'name', this.value)"
+                            class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-semibold text-white outline-none focus:border-blue-500">
+                    </div>
+                    <div class="md:col-span-3">
+                        <label class="block text-[11px] font-bold text-slate-300 mb-1">Start pracy:</label>
+                        <input type="datetime-local" value="${escapeHtml(d.start)}"
+                            onchange="onDriverChange(${idx}, 'start', this.value)"
+                            class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-white outline-none focus:border-blue-500">
+                    </div>
+                    <div class="md:col-span-5">
+                        <label class="block text-[11px] font-bold text-slate-300 mb-1">Koniec czasu pracy:</label>
+                        <div class="flex items-center gap-1.5">
+                            <input type="datetime-local" value="${escapeHtml(d.end)}"
+                                onchange="onDriverChange(${idx}, 'end', this.value)"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-emerald-300 outline-none focus:border-blue-500">
+                            <button type="button" onclick="calcTachoEnd(${idx}, 15)"
+                                class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 border border-blue-500/40 text-blue-300 hover:text-white text-xs font-extrabold shrink-0 cursor-pointer">
+                                +15h
+                            </button>
+                            <button type="button" onclick="calcTachoEnd(${idx}, 21)"
+                                class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 border border-blue-500/40 text-blue-300 hover:text-white text-xs font-extrabold shrink-0 cursor-pointer">
+                                +21h
+                            </button>
+                            ${state.drivers.length > 1 ? `
+                                <button type="button" onclick="removeDriverRow(${idx})"
+                                    class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white text-xs font-bold shrink-0 cursor-pointer">
+                                    ×
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function addDriverRow() {
+            if (state.drivers.length >= 4) return;
+            state.drivers.push({ name: '', start: '', end: '' });
+            renderTachoRows();
+            saveDraft();
+        }
+
+        function removeDriverRow(idx) {
+            if (state.drivers.length <= 1) return;
+            state.drivers.splice(idx, 1);
+            renderTachoRows();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function onDriverChange(idx, field, val) {
+            if (!state.drivers[idx]) return;
+            state.drivers[idx][field] = val;
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function calcTachoEnd(idx, hoursToAdd) {
+            const drv = state.drivers[idx];
+            if (!drv) return;
+            if (!drv.start) {
+                const now = new Date();
+                drv.start = toLocalIsoMin(now);
+            }
+            const dt = new Date(drv.start);
+            if (isNaN(dt.getTime())) return;
+            dt.setHours(dt.getHours() + hoursToAdd);
+            drv.end = toLocalIsoMin(dt);
+            renderTachoRows();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        // =====================================================================
+        // SEKCJA 4: MELDUNEK
+        // =====================================================================
+        function setConsult(val) {
+            state.consult = val;
+            document.getElementById('btnConsultNo').className = !val
+                ? 'px-3.5 py-1 text-xs font-extrabold bg-slate-700 text-white cursor-pointer'
+                : 'px-3.5 py-1 text-xs font-extrabold bg-slate-950 text-slate-400 cursor-pointer';
+            document.getElementById('btnConsultYes').className = val
+                ? 'px-3.5 py-1 text-xs font-extrabold bg-blue-600 text-white cursor-pointer'
+                : 'px-3.5 py-1 text-xs font-extrabold bg-slate-950 text-slate-400 cursor-pointer';
+            document.getElementById('consultDetailsRow').classList.toggle('hidden', !val);
+            saveDraft();
+        }
+
+        function buildShortReportText() {
+            const bus = document.getElementById('inBus').value.trim().toUpperCase() || '-';
+            const course = document.getElementById('inCourse').value.trim() || '-';
+            const loc = document.getElementById('inLocation').value.trim() || '-';
+            const rep = document.getElementById('inReporter').value.trim() || '-';
+            const pax = document.getElementById('inPassengers').value.trim() || '-';
+
+            const lightNames = LIGHTS.filter(l => state.lights.has(l.id)).map(l => `${l.cat === 'RED' ? 'CZERWONA' : 'ŻÓŁTA'}: ${l.name}`);
+            const symArr = Array.from(state.symptoms);
+            const customSym = document.getElementById('inCustomSymptom').value.trim();
+            if (customSym) symArr.push(customSym);
+
+            const tachoStr = state.drivers
+                .filter(d => d.name || d.start || d.end)
+                .map((d, i) => `${d.name || 'K' + (i + 1)}: ${fmtDateShort(d.start)} -> ${fmtDateShort(d.end)}`)
+                .join(' | ') || '-';
+
+            const consultTxt = state.consult
+                ? (document.getElementById('inConsultNotes').value.trim() || 'TAK')
+                : 'NIE';
+
+            return [
+                `1. POJAZD: ${bus} | Wyjazd/Linia: ${course} | GBOX: ${loc} | Zgłaszający: ${rep} | Pasażerowie: ${pax}`,
+                `2. DIAGNOSTYKA: ${lightNames.join(', ') || 'brak kontrolek'} | Objawy: ${symArr.join(', ') || 'brak'}${state.resetOutcome ? ' | Reset: ' + state.resetOutcome : ''}${state.dashPhoto ? ' | Zdjęcie deski' : ''}`,
+                `3. TACHOGRAF: ${tachoStr}`,
+                `4. KONSULTACJA: ${consultTxt}`
+            ].join('\n');
+        }
+
+        function copyShortReport() {
+            copyRawText(buildShortReportText());
+        }
+
+        // =====================================================================
+        // SEKCJA 5: DECYZJA, SUGESTIA, REJESTR DECYZJI, SMS, FLIXBUS
+        // =====================================================================
+        function markDecisionDirty() {
+            state.decisionDirty = true;
+        }
+
+        function selectDecision(mode) {
+            state.decision = mode;
+            state.decisionDirty = true;
+            renderDecisionPanels();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function toggleStopSubOption(opt) {
+            state.decisionDirty = true;
+            if (state.stopOptions.has(opt)) state.stopOptions.delete(opt);
+            else state.stopOptions.add(opt);
+            renderDecisionPanels();
+            checkBlockedWarnings();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function renderDecisionPanels() {
+            const isGo = state.decision === 'GO';
+            document.getElementById('btnDecGo').className = isGo
+                ? 'p-3.5 rounded-xl border-2 border-emerald-500 bg-emerald-500/20 text-emerald-100 text-left font-extrabold text-sm transition cursor-pointer'
+                : 'p-3.5 rounded-xl border-2 border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-600 text-left font-extrabold text-sm transition cursor-pointer';
+
+            document.getElementById('btnDecStop').className = !isGo
+                ? 'p-3.5 rounded-xl border-2 border-rose-500 bg-rose-500/20 text-rose-100 text-left font-extrabold text-sm transition cursor-pointer'
+                : 'p-3.5 rounded-xl border-2 border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-600 text-left font-extrabold text-sm transition cursor-pointer';
+
+            document.getElementById('panelGo').classList.toggle('hidden', !isGo);
+            document.getElementById('panelStop').classList.toggle('hidden', isGo);
+
+            // Pigułki podopcji STOP
+            document.getElementById('stopOptionsGrid').innerHTML = STOP_SUB_OPTIONS.map(opt => {
+                const active = state.stopOptions.has(opt);
+                const cls = active
+                    ? 'border-rose-400 bg-rose-600 text-white shadow'
+                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500';
+                return `
+                    <button type="button" onclick="toggleStopSubOption('${opt}')"
+                        class="px-3.5 py-2 rounded-xl border text-xs font-extrabold transition cursor-pointer ${cls}">
+                        ${opt}
+                    </button>
+                `;
+            }).join('');
+
+            const showSubBus = state.stopOptions.has('Wysłano autokar zastępczy');
+            document.getElementById('subBusRow').classList.toggle('hidden', !showSubBus);
+        }
+
+        function updateSuggestionBar() {
+            const bar = document.getElementById('suggestionBar');
+            const selectedLights = LIGHTS.filter(l => state.lights.has(l.id));
+            const redNames = selectedLights.filter(l => l.cat === 'RED').map(l => l.name);
+            const yellowNames = selectedLights.filter(l => l.cat === 'YELLOW').map(l => l.name);
+
+            const customSym = document.getElementById('inCustomSymptom').value.trim();
+            const critSyms = Array.from(state.symptoms).filter(s => CRITICAL_SYMPTOMS.has(s));
+            const minorSyms = Array.from(state.symptoms).filter(s => !CRITICAL_SYMPTOMS.has(s));
+
+            const hasAnyInput = selectedLights.length > 0 || state.symptoms.size > 0 || customSym !== '' || state.resetOutcome !== '' || state.stopStatus === 'DANGER';
+            if (!hasAnyInput) {
+                bar.classList.add('hidden');
+                return;
+            }
+
+            bar.classList.remove('hidden');
+
+            if (state.resetOutcome === 'Reset pomógł' && redNames.length === 0 && critSyms.length === 0 && state.stopStatus !== 'DANGER') {
+                bar.className = 'px-3 py-2 rounded-lg border border-emerald-500/50 bg-emerald-950/60 text-xs font-bold text-emerald-200';
+                bar.textContent = '💡 Sugestia: MACIE ZGODĘ NA DALSZĄ JAZDĘ (Reset pomógł).';
+                return;
+            }
+
+            if (state.stopStatus === 'DANGER' || redNames.length > 0 || critSyms.length > 0 || state.resetOutcome === 'Brak poprawy') {
+                const reasons = [
+                    ...(state.stopStatus === 'DANGER' ? ['Zagrożenie na pasie'] : []),
+                    ...redNames,
+                    ...critSyms,
+                    ...(state.resetOutcome === 'Brak poprawy' ? ['Brak poprawy po resecie'] : [])
+                ];
+                bar.className = 'px-3 py-2 rounded-lg border border-rose-500/50 bg-rose-950/60 text-xs font-bold text-rose-200';
+                bar.textContent = `💡 Sugestia: NIE JEDZIECIE DALEJ TYM AUTOKAREM (${reasons.slice(0, 4).join(', ')}).`;
+                return;
+            }
+
+            const warnReasons = [
+                ...yellowNames,
+                ...minorSyms,
+                ...(customSym ? [customSym] : []),
+                ...(state.resetOutcome === 'Została żółta kontrolka' ? ['Została żółta kontrolka'] : [])
+            ];
+            bar.className = 'px-3 py-2 rounded-lg border border-amber-500/50 bg-amber-950/60 text-xs font-bold text-amber-200';
+            bar.textContent = `💡 Sugestia: Weryfikacja techniczna / jazda warunkowa z uwagami (${warnReasons.slice(0, 4).join(', ')}).`;
+        }
+
+        function buildCurrentDecisionEntry() {
+            const bus = document.getElementById('inBus').value.trim().toUpperCase() || 'AUTOKAR';
+            const isGo = state.decision === 'GO';
+            const goRemarks = document.getElementById('inGoRemarks').value.trim().replace(/\s+/g, ' ');
+            const stopDesc = document.getElementById('inStopDesc').value.trim().replace(/\s+/g, ' ');
+            const subBus = document.getElementById('inSubBus').value.trim().toUpperCase();
+
+            const chosenOpts = STOP_SUB_OPTIONS.filter(o => state.stopOptions.has(o)).map(o => {
+                if (o === 'Wysłano autokar zastępczy' && subBus) return `Wysłano autokar zastępczy ${subBus}`;
+                return o;
+            });
+
+            let sms = '';
+            if (isGo) {
+                const rem = goRemarks ? ` ${goRemarks.replace(/\.+$/, '')}.` : '';
+                sms = `${bus}: MACIE ZGODĘ NA DALSZĄ JAZDĘ.${rem} Odpisz OK`;
+            } else {
+                const parts = [];
+                if (chosenOpts.length) parts.push(chosenOpts.join(', '));
+                if (stopDesc) parts.push(stopDesc.replace(/\.+$/, ''));
+                const extra = parts.length ? ` ${parts.join('. ')}.` : '';
+                sms = `${bus}: NIE JEDZIECIE DALEJ TYM AUTOKAREM.${extra} Odpisz OK`;
+            }
+
+            return {
+                id: 'dec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                timestampIso: toLocalIsoSec(new Date()),
+                decisionKey: state.decision,
+                decisionLabel: DECISION_LABELS[state.decision],
+                subOptions: isGo ? [] : chosenOpts,
+                note: isGo ? goRemarks : stopDesc,
+                sms
+            };
+        }
+
+        function saveDecisionToTimeline() {
+            if (!state.receivedAtIso) {
+                const now = new Date();
+                applyReceivedState(toLocalIsoSec(now), now.getTime());
+                startSlaTimer(900);
+            }
+            const entry = buildCurrentDecisionEntry();
+            state.decisionLog.push(entry);
+            state.decisionDirty = false;
+
+            if (entry.decisionKey === 'STOP') {
+                document.getElementById('chkBlockBusOnFinish').checked = true;
+            }
+            renderDecisionTimeline();
+            refreshOutputs();
+            saveDraft();
+            showToast('Zapisano decyzję w rejestrze.');
+        }
+
+        function removeDecisionFromTimeline(id) {
+            state.decisionLog = state.decisionLog.filter(e => e.id !== id);
+            renderDecisionTimeline();
+            refreshOutputs();
+            saveDraft();
+        }
+
+        function renderDecisionTimeline() {
+            const wrap = document.getElementById('decisionTimelineWrap');
+            const list = document.getElementById('decisionTimelineList');
+            if (!state.decisionLog.length) {
+                wrap.classList.add('hidden');
+                list.innerHTML = '';
+                return;
+            }
+            wrap.classList.remove('hidden');
+            list.innerHTML = state.decisionLog.map((e, idx) => {
+                const isGo = e.decisionKey === 'GO';
+                const boxCls = isGo
+                    ? 'border-emerald-500/40 bg-emerald-950/25'
+                    : 'border-rose-500/40 bg-rose-950/25';
+                return `
+                    <div class="px-3 py-2 rounded-xl border ${boxCls} flex items-start justify-between gap-2 text-xs">
+                        <div class="space-y-0.5">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-mono font-bold text-[11px] text-slate-300">#${idx + 1} • ${fmtDateFull(e.timestampIso)}</span>
+                                <span class="font-extrabold ${isGo ? 'text-emerald-300' : 'text-rose-300'}">${isGo ? '🟢' : '🔴'} ${e.decisionLabel}</span>
+                            </div>
+                            ${e.subOptions && e.subOptions.length ? `<div class="text-rose-200 font-semibold">${escapeHtml(e.subOptions.join(', '))}</div>` : ''}
+                            ${e.note ? `<div class="text-slate-300">${escapeHtml(e.note)}</div>` : ''}
+                        </div>
+                        <button type="button" onclick="removeDecisionFromTimeline('${e.id}')"
+                            class="px-2 py-0.5 rounded bg-slate-900 hover:bg-rose-600 text-slate-400 hover:text-white font-bold cursor-pointer">
+                            ×
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function refreshOutputs() {
+            updateSuggestionBar();
+
+            const activeEntry = (!state.decisionDirty && state.decisionLog.length > 0)
+                ? state.decisionLog[state.decisionLog.length - 1]
+                : buildCurrentDecisionEntry();
+
+            document.getElementById('outSms').textContent = activeEntry.sms;
+            refreshFlix();
+        }
+
+        function refreshFlix() {
+            const line = document.getElementById('fxLine').value.trim() || '[Linia]';
+            const date = document.getElementById('fxDate').value.trim() || '[Data]';
+            const route = document.getElementById('fxRoute').value.trim() || '[Trasa]';
+            const plate = document.getElementById('fxPlate').value.trim().toUpperCase() || '[Nr rej.]';
+            const seats = document.getElementById('fxSeats').value.trim() || '[Miejsca]';
+            const look = document.getElementById('fxLook').value.trim() || '[Oznakowanie]';
+
+            document.getElementById('outFxSubj').textContent = `Temat: Zmiana autokaru na linii ${line} w dniu ${date}`;
+            document.getElementById('outFxBody').textContent =
+`Dzień dobry,
+
+w dniu ${date} na linię ${line} (${route}) wyjedzie autokar ${plate} (${seats} miejsc, ${look}).
+
+Pozdrawiam`;
+        }
+
+        // =====================================================================
+        // BLOKADY WARSZTATU
+        // =====================================================================
+        function checkBlockedWarnings() {
+            const mainBus = document.getElementById('inBus').value.trim().toUpperCase();
+            const foundMain = state.blocks.find(b => b.bus === mainBus);
+            const warnMain = document.getElementById('warnMainBus');
+            if (mainBus && foundMain) {
+                warnMain.textContent = `⚠️ ZABLOKOWANY W WARSZTACIE: ${foundMain.reason}`;
+                warnMain.classList.remove('hidden');
+            } else {
+                warnMain.classList.add('hidden');
+            }
+
+            const subBus = document.getElementById('inSubBus').value.trim().toUpperCase();
+            const foundSub = state.blocks.find(b => b.bus === subBus);
+            const warnSub = document.getElementById('warnSubBus');
+            if (subBus && foundSub && state.stopOptions.has('Wysłano autokar zastępczy')) {
+                warnSub.textContent = `⚠️ POJAZD ZASTĘPCZY ZABLOKOWANY W WARSZTACIE: ${foundSub.reason}`;
+                warnSub.classList.remove('hidden');
+            } else {
+                warnSub.classList.add('hidden');
+            }
+        }
+
+        function openBlocksModal() {
+            renderBlocksModalList();
+            document.getElementById('blocksModal').classList.remove('hidden');
+        }
+
+        function closeBlocksModal() {
+            document.getElementById('blocksModal').classList.add('hidden');
+        }
+
+        function upsertBlock(bus, reason) {
+            const clean = bus.trim().toUpperCase();
+            if (!clean) return;
+            const entry = {
+                bus: clean,
+                reason: reason.trim() || 'Weryfikacja Warsztatu',
+                createdAt: toLocalIsoSec(new Date())
+            };
+            const idx = state.blocks.findIndex(b => b.bus === clean);
+            if (idx >= 0) state.blocks[idx] = entry;
+            else state.blocks.unshift(entry);
+            saveBlocksStorage();
+        }
+
+        function addManualBlock() {
+            const bus = document.getElementById('inBlockBus').value.trim().toUpperCase();
+            const reason = document.getElementById('inBlockReason').value.trim();
+            if (!bus) {
+                showToast('Wpisz numer autokaru.');
+                document.getElementById('inBlockBus').focus();
+                return;
+            }
+            upsertBlock(bus, reason);
+            document.getElementById('inBlockBus').value = '';
+            document.getElementById('inBlockReason').value = '';
+            renderBlocksModalList();
+            showToast(`Zablokowano ${bus}.`);
+        }
+
+        function removeBlock(bus) {
+            state.blocks = state.blocks.filter(b => b.bus !== bus);
+            saveBlocksStorage();
+            renderBlocksModalList();
+            showToast(`Odblokowano ${bus}.`);
+        }
+
+        function renderBlocksModalList() {
+            const wrap = document.getElementById('blocksListContainer');
+            if (!state.blocks.length) {
+                wrap.innerHTML = `<div class="text-xs text-slate-400 py-2">Brak zablokowanych autokarów.</div>`;
+                return;
+            }
+            wrap.innerHTML = state.blocks.map(b => `
+                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs">
+                    <div>
+                        <strong class="font-mono text-rose-400 mr-2">${escapeHtml(b.bus)}</strong>
+                        <span class="text-slate-200">${escapeHtml(b.reason)}</span>
+                    </div>
+                    <button type="button" onclick="removeBlock('${escapeHtml(b.bus)}')"
+                        class="px-2.5 py-1 rounded bg-slate-800 hover:bg-emerald-600 text-slate-300 hover:text-white font-bold cursor-pointer">
+                        Odblokuj
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        // =====================================================================
+        // ZAKOŃCZENIE ZGŁOSZENIA I BAZA ZGŁOSZEŃ + CSV
+        // =====================================================================
+        function finishIncident() {
+            const bus = document.getElementById('inBus').value.trim().toUpperCase();
+            if (!bus) {
+                showToast('Uzupełnij pole Autokar.');
+                document.getElementById('inBus').focus();
+                return;
+            }
+
+            if (state.decisionLog.length === 0 || state.decisionDirty) {
+                const current = buildCurrentDecisionEntry();
+                const last = state.decisionLog[state.decisionLog.length - 1];
+                const identical = last &&
+                    last.decisionKey === current.decisionKey &&
+                    JSON.stringify(last.subOptions) === JSON.stringify(current.subOptions) &&
+                    last.note === current.note;
+                if (!identical) state.decisionLog.push(current);
+                state.decisionDirty = false;
+            }
+
+            const startIso = state.receivedAtIso || state.openedAtIso;
+            const endIso = toLocalIsoSec(new Date());
+            const durationMinutes = Math.max(1, Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60000));
+            const durationText = formatDuration(durationMinutes);
+
+            const selectedLightNames = LIGHTS.filter(l => state.lights.has(l.id)).map(l => l.name);
+            const allSymptoms = Array.from(state.symptoms);
+            const customSym = document.getElementById('inCustomSymptom').value.trim();
+            if (customSym) allSymptoms.push(customSym);
+
+            const tachoSummary = state.drivers
+                .filter(d => d.name || d.start || d.end)
+                .map((d, i) => `${d.name || 'K' + (i + 1)}: ${fmtDateShort(d.start)} -> ${fmtDateShort(d.end)}`)
+                .join('; ') || '-';
+
+            const timelineSummary = state.decisionLog.map((e, i) => {
+                const t = fmtDateFull(e.timestampIso).split(', ')[1] || '';
+                const details = [...(e.subOptions || []), ...(e.note ? [e.note] : [])].join(' — ');
+                return `#${i + 1} [${t}] ${e.decisionLabel}${details ? ' (' + details + ')' : ''}`;
+            }).join(' -> ');
+
+            const record = {
+                id: 'inc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                receivedAt: startIso,
+                finishedAt: endIso,
+                durationMinutes,
+                durationText,
+                bus,
+                course: document.getElementById('inCourse').value.trim() || '-',
+                location: document.getElementById('inLocation').value.trim() || '-',
+                reporter: document.getElementById('inReporter').value.trim() || '-',
+                passengers: document.getElementById('inPassengers').value.trim() || '-',
+                stopStatus: state.stopStatus,
+                dashPhoto: state.dashPhoto,
+                lightsTxt: selectedLightNames.join(', ') || 'Brak',
+                symptomsTxt: allSymptoms.join(', ') || 'Brak',
+                resetOutcome: state.resetOutcome || '-',
+                tachoTxt: tachoSummary,
+                consult: state.consult,
+                consultNotes: document.getElementById('inConsultNotes').value.trim() || '',
+                decisionLog: state.decisionLog,
+                timelineSummary,
+                lastSms: state.decisionLog[state.decisionLog.length - 1]?.sms || ''
+            };
+
+            state.incidents.unshift(record);
+            saveIncidentsStorage();
+
+            if (document.getElementById('chkBlockBusOnFinish').checked) {
+                const reasonSource = selectedLightNames[0] || allSymptoms[0] || 'Awaria w trasie';
+                upsertBlock(bus, reasonSource);
+            }
+
+            try { localStorage.removeItem(LS_DRAFT); } catch (e) {}
+            clearAllForm(false);
+            showToast(`Zapisano zgłoszenie ${bus} (${durationText}).`);
+        }
+
+        function openDbModal() {
+            document.getElementById('dbDetailBox').classList.add('hidden');
+            renderDbTable();
+            document.getElementById('dbModal').classList.remove('hidden');
+        }
+
+        function closeDbModal() {
+            document.getElementById('dbModal').classList.add('hidden');
+        }
+
+        function renderDbTable() {
+            const tbody = document.getElementById('dbTableBody');
+            if (!state.incidents.length) {
+                tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-400">Brak zapisanych zgłoszeń.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = state.incidents.map(r => {
+                const dur = formatDuration(extractRecordMinutes(r));
+                const logArr = Array.isArray(r.decisionLog) ? r.decisionLog : [];
+                const timelineHtml = logArr.map((e, i) => {
+                    const isGo = e.decisionKey === 'GO';
+                    const timePart = fmtDateFull(e.timestampIso).split(', ')[1] || '';
+                    const extra = [...(e.subOptions || []), ...(e.note ? [e.note] : [])].join(' — ');
+                    return `
+                        <div class="text-[11px] leading-snug ${i > 0 ? 'mt-1 pt-1 border-t border-slate-800/80' : ''}">
+                            <span class="font-mono text-slate-400">#${i + 1} ${timePart}</span>
+                            <span class="font-extrabold ${isGo ? 'text-emerald-300' : 'text-rose-300'}"> ${isGo ? '🟢' : '🔴'} ${escapeHtml(e.decisionLabel)}</span>
+                            ${extra ? `<div class="text-slate-300">${escapeHtml(extra)}</div>` : ''}
+                        </div>
+                    `;
+                }).join('');
+
+                return `
+                    <tr class="hover:bg-slate-800/50 align-top cursor-pointer" onclick="showIncidentDetail('${r.id}')">
+                        <td class="p-2.5 font-mono whitespace-nowrap text-slate-200">${fmtDateShort(r.receivedAt)}</td>
+                        <td class="p-2.5 font-mono font-extrabold whitespace-nowrap text-cyan-300">${dur}</td>
+                        <td class="p-2.5 font-mono font-extrabold text-white">${escapeHtml(r.bus)}</td>
+                        <td class="p-2.5 text-slate-200">${escapeHtml(r.course)}</td>
+                        <td class="p-2.5 text-slate-300">${escapeHtml(r.reporter)}</td>
+                        <td class="p-2.5 text-slate-300 max-w-xs">
+                            <div class="font-semibold text-slate-100">${escapeHtml(r.lightsTxt)}</div>
+                            <div class="text-[11px] text-slate-400">${escapeHtml(r.symptomsTxt)}</div>
+                        </td>
+                        <td class="p-2.5 max-w-md">${timelineHtml}</td>
+                        <td class="p-2.5 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+                            <button type="button" onclick="showIncidentDetail('${r.id}')"
+                                class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold cursor-pointer">
+                                Szczegóły
+                            </button>
+                            <button type="button" onclick="deleteIncident('${r.id}')"
+                                class="px-2 py-1 rounded bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white text-[11px] font-bold cursor-pointer ml-1">
+                                Usuń
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function showIncidentDetail(id) {
+            const r = state.incidents.find(x => x.id === id);
+            if (!r) return;
+            const dur = formatDuration(extractRecordMinutes(r));
+            const box = document.getElementById('dbDetailBox');
+            const logArr = Array.isArray(r.decisionLog) ? r.decisionLog : [];
+
+            const logHtml = logArr.map((e, idx) => {
+                const isGo = e.decisionKey === 'GO';
+                return `
+                    <div class="p-2.5 rounded-lg border ${isGo ? 'border-emerald-500/40 bg-emerald-950/30' : 'border-rose-500/40 bg-rose-950/30'}">
+                        <div class="font-bold text-white">#${idx + 1} • ${fmtDateFull(e.timestampIso)} — ${isGo ? '🟢' : '🔴'} ${escapeHtml(e.decisionLabel)}</div>
+                        ${e.subOptions && e.subOptions.length ? `<div class="text-rose-200 font-semibold">${escapeHtml(e.subOptions.join(', '))}</div>` : ''}
+                        ${e.note ? `<div class="text-slate-200">${escapeHtml(e.note)}</div>` : ''}
+                        ${e.sms ? `<div class="font-mono text-[11px] text-emerald-300 mt-1">SMS: ${escapeHtml(e.sms)}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+
+            box.innerHTML = `
+                <div class="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                    <span class="font-extrabold text-white">${escapeHtml(r.bus)} — ${escapeHtml(r.course)} | Odebrano: ${fmtDateShort(r.receivedAt)} | Czas trwania: ${dur}</span>
+                    <button type="button" onclick="document.getElementById('dbDetailBox').classList.add('hidden')" class="text-slate-400 hover:text-white font-bold cursor-pointer">✕</button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5 pt-1 text-slate-300">
+                    <div><strong>Lokalizacja (GBOX):</strong> ${escapeHtml(r.location)} | <strong>Pasażerowie:</strong> ${escapeHtml(r.passengers)}</div>
+                    <div><strong>Zgłaszający awarię:</strong> ${escapeHtml(r.reporter)}</div>
+                    <div><strong>Kontrolki:</strong> ${escapeHtml(r.lightsTxt)} | <strong>Reset Euro 6:</strong> ${escapeHtml(r.resetOutcome)}</div>
+                    <div><strong>Objawy:</strong> ${escapeHtml(r.symptomsTxt)}</div>
+                    <div><strong>Tachograf:</strong> ${escapeHtml(r.tachoTxt)}</div>
+                    <div><strong>Konsultacja:</strong> ${r.consult ? ('TAK — ' + escapeHtml(r.consultNotes || '-')) : 'NIE'}</div>
+                </div>
+                <div class="pt-1.5 space-y-1.5">${logHtml}</div>
+            `;
+            box.classList.remove('hidden');
+        }
+
+        function deleteIncident(id) {
+            state.incidents = state.incidents.filter(x => x.id !== id);
+            saveIncidentsStorage();
+            document.getElementById('dbDetailBox').classList.add('hidden');
+            renderDbTable();
+            showToast('Usunięto zgłoszenie.');
+        }
+
+        function exportCsv() {
+            if (!state.incidents.length) {
+                showToast('Brak zgłoszeń do eksportu.');
+                return;
+            }
+            const headers = [
+                'Data_odbioru', 'Data_zakonczenia', 'Czas_trwania', 'Autokar', 'Wyjazd_Linia',
+                'Lokalizacja_GBOX', 'Zglaszajacy_awarie', 'Pasazerowie', 'Kontrolki', 'Objawy',
+                'Reset_Euro6', 'Tachograf', 'Konsultacja', 'Os_czasu_decyzji', 'Ostatni_SMS'
+            ];
+            const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+            const lines = [headers.join(';')];
+
+            for (const r of state.incidents) {
+                lines.push([
+                    fmtDateShort(r.receivedAt),
+                    fmtDateShort(r.finishedAt),
+                    formatDuration(extractRecordMinutes(r)),
+                    r.bus,
+                    r.course,
+                    r.location,
+                    r.reporter,
+                    r.passengers,
+                    r.lightsTxt,
+                    r.symptomsTxt,
+                    r.resetOutcome,
+                    r.tachoTxt,
+                    r.consult ? ('TAK: ' + r.consultNotes) : 'NIE',
+                    r.timelineSummary,
+                    r.lastSms
+                ].map(esc).join(';'));
+            }
+
+            const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `CMP_OSKAR_${toLocalIsoMin(new Date()).slice(0, 10)}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        // =====================================================================
+        // CZYSZCZENIE FORMULARZA
+        // =====================================================================
+        function clearAllForm(withToast) {
+            state.openedAtIso = toLocalIsoSec(new Date());
+            state.receivedAtIso = null;
+            state.receivedTs = null;
+            if (state.actionTimerId) clearInterval(state.actionTimerId);
+
+            state.slaActive = false;
+            state.slaSec = 900;
+            if (state.slaTimerId) clearInterval(state.slaTimerId);
+            renderSlaClock();
+
+            document.getElementById('btnReceive').classList.remove('hidden');
+            const badge = document.getElementById('receivedBadge');
+            badge.classList.add('hidden');
+            badge.classList.remove('flex');
+            document.getElementById('inReceivedAt').classList.add('hidden');
+
+            state.quiet = false;
+            state.stopStatus = 'NONE';
+            state.colorFilter = 'ALL';
+            state.dashPhoto = false;
+            state.lights.clear();
+            state.symptoms.clear();
+            stopAndResetEuroTimers();
+            state.resetOutcome = '';
+
+            state.drivers = [{ name: '', start: '', end: '' }];
+            state.consult = false;
+            state.decision = 'GO';
+            state.stopOptions.clear();
+            state.decisionLog = [];
+            state.decisionDirty = false;
+
+            [
+                'inBus', 'inCourse', 'inLocation', 'inReporter', 'inPassengers',
+                'inCustomSymptom', 'inConsultNotes', 'inGoRemarks', 'inSubBus', 'inStopDesc',
+                'fxLine', 'fxDate', 'fxRoute', 'fxPlate', 'fxSeats', 'fxLook'
+            ].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+
+            document.getElementById('chkBlockBusOnFinish').checked = false;
+            document.getElementById('accSymptoms').open = false;
+            document.getElementById('accReset').open = false;
+
+            renderSafetyPills();
+            renderDiagnosticHeaderPills();
+            renderLightsGrid();
+            renderSymptomsAccordion();
+            renderEuroTimersUi();
+            renderTachoRows();
+            setConsult(false);
+            renderDecisionPanels();
+            renderDecisionTimeline();
+            checkBlockedWarnings();
+            refreshOutputs();
+
+            try { localStorage.removeItem(LS_DRAFT); } catch (e) {}
+            if (withToast) showToast('Formularz wyczyszczony.');
+        }
+
+        // =====================================================================
+        // START APLIKACJI
+        // =====================================================================
+        loadStorage();
+        restoreDraft();
+        renderSafetyPills();
+        renderDiagnosticHeaderPills();
+        renderLightsGrid();
+        renderSymptomsAccordion();
+        renderEuroTimersUi();
+        renderTachoRows();
+        setConsult(state.consult);
+        renderDecisionPanels();
+        renderDecisionTimeline();
+        checkBlockedWarnings();
+        refreshOutputs();
+    </script>
+</body>
+</html>
